@@ -5,6 +5,7 @@ Train the reference models on the same data.
     python examples/train.py --model feedergan-improved --device cuda
     python examples/train.py --model conditional-table            # all five ladder rungs
     python examples/train.py --model conditional-mlp --rung t5    # the network, t5 context
+    python examples/train.py --model conditional-qcbm --encoding index
 
 All models read the same source: every feeder and sub-feeder with at least
 M = 128 nodes, truncated to its first 128 BFS nodes.  Checkpoints go to
@@ -14,6 +15,10 @@ The conditional tables are fitted by counting, so ``--device`` and
 The conditional MLP trains on the CPU with the context of a rung (t2-t5; t1 is
 the factorised table, which has no network counterpart) and is saved as
 ``mlp_<rung>.pt`` next to the tables; ``--iterations`` caps its epochs.
+The unconditional QCBM learns the outcome distribution of all training nodes
+(no context, so ``--rung`` does not apply) and is saved as
+``qcbm_<encoding>.pt`` (``qcbm_<encoding>_<entanglement>.pt`` for an
+entanglement other than linear); ``--iterations`` sets its optimiser steps.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True,
                         choices=["staged", "feedergan-improved", "conditional-table",
-                                 "conditional-mlp"])
+                                 "conditional-mlp", "conditional-qcbm"])
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--iterations", type=int, default=None,
                         help="override the configured iteration count (for smoke tests)")
@@ -45,6 +50,10 @@ def main() -> None:
     parser.add_argument("--rung", default="all", choices=["t1", "t2", "t3", "t4", "t5", "all"],
                         help="conditional models only: one ladder rung, or all "
                              "(the MLP skips t1)")
+    parser.add_argument("--encoding", default="index",
+                        help="QCBM only: how outcomes sit on the qubits (index, split)")
+    parser.add_argument("--entanglement", default="linear",
+                        help="QCBM only: function in quantum/entanglement.py choosing the CX pairs")
     args = parser.parse_args()
     start = time.time()
 
@@ -99,6 +108,25 @@ def main() -> None:
             best = min(model.history, key=lambda epoch: epoch["validation"])
             print(f"{rung}: {path}  (best epoch {best['epoch']} of {len(model.history)}, "
                   f"validation {best['validation']:.4f} bits)")
+    elif args.model == "conditional-qcbm":
+        from dataclasses import replace
+        from plugins.conditional import config
+        from plugins.conditional.training import fit_qcbm
+
+        source = TensorFeederSource(split=None if args.split == "all" else args.split)
+        print(source)
+        out = args.out or config.CHECKPOINT_DIR
+        qcbm = replace(config.QCBMConfig(), encoding=args.encoding,
+                       entanglement=args.entanglement)
+        if args.iterations:
+            qcbm = replace(qcbm, iterations=args.iterations)
+        name = f"qcbm_{args.encoding}"
+        if args.entanglement != "linear":                   # linear keeps the short name
+            name += f"_{args.entanglement}"
+        model, path = fit_qcbm(source, qcbm, out_dir=out, name=name)
+        print(f"{path}  ({model.basis_map.n_qubits} qubits, {len(model.theta)} angles, "
+              f"{len(model.history)} steps, final loss {model.history[-1]:.4f} bits, "
+              f"leakage {model.leakage:.4f})")
     elif args.model == "feedergan-improved":
         from dataclasses import replace
         from plugins.feedergan_improved import config

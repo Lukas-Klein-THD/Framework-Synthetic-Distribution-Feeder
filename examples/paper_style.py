@@ -25,9 +25,28 @@ TEXT_WIDTH_IN = 7.16         # full IEEE page width (181 mm), for two-column fig
 FONT_PT = 8
 FONT = "Times New Roman"
 
+# ── colours (the user's palette, from 2026-12-05 on) ────────────────────────
+DEFAULT = "#104862"          # dark blue: the main data colour
+HIGHLIGHT = "#46B1E1"        # light blue: the one element to emphasise, or a second series
+GREY = "#AEAEAE"             # secondary series, reference lines, grid
+LIGHT = "#DCEAF7"            # fills and backgrounds; too pale for lines or text on white
+TEXT = "#000000"             # all text, axes and ticks
+PALETTE = (DEFAULT, HIGHLIGHT, GREY)
+#: sequential map for heatmaps, LIGHT (low) to DEFAULT (high)
+SEQUENTIAL = mpl.colors.LinearSegmentedColormap.from_list(
+    "palette_sequential", [LIGHT, HIGHLIGHT, DEFAULT])
+
+
+def text_colour_on(value, vmin=0.0, vmax=1.0):
+    """Black or white text, whichever reads better on SEQUENTIAL at value."""
+    r, g, b, _ = SEQUENTIAL((value - vmin) / (vmax - vmin))
+    return "white" if 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.45 else TEXT
+
 
 def apply():
     """Set the paper rcParams.  Call after any seaborn theme, which resets them."""
+    if "palette_sequential" not in mpl.colormaps:
+        mpl.colormaps.register(SEQUENTIAL)
     mpl.rcParams.update({
         "font.family": "serif",
         "font.serif": [FONT],
@@ -59,6 +78,14 @@ def apply():
         "pdf.fonttype": 42,
         "ps.fonttype": 42,
         "figure.dpi": 150,
+        "axes.prop_cycle": mpl.cycler(color=PALETTE),
+        "text.color": TEXT,
+        "axes.labelcolor": TEXT,
+        "axes.edgecolor": TEXT,
+        "xtick.color": TEXT,
+        "ytick.color": TEXT,
+        "grid.color": GREY,
+        "image.cmap": "palette_sequential",
     })
 
 

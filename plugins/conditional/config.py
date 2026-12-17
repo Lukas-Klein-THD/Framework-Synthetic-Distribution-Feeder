@@ -105,3 +105,29 @@ class MLPConfig:
 
     #: weight initialisation, validation split, shuffling and dropout
     seed: int = 0
+
+
+@dataclass(frozen=True)
+class QCBMConfig:
+    """
+    Quantum circuit Born machine for the 28 outcomes.
+
+    The circuit and encoding settings are read by the model; the training settings
+    are passed on to ``quantum.trainer.train`` unchanged, so the trainer may add
+    fields here as it needs them.
+    """
+    # ── circuit ──
+    #: how outcomes sit on the qubits: a key of ``quantum.basis.ENCODINGS``
+    encoding: str = "index"
+    #: which qubits get entangling gates: a function name in ``quantum.entanglement``
+    entanglement: str = "linear"
+    #: rotation + entanglement layers (plus one final rotation row)
+    n_layers: int = 4
+
+    # ── training (read by quantum.trainer) ──
+    #: optimiser steps
+    iterations: int = 300
+    #: step size
+    lr: float = 0.05
+    #: initial angles
+    seed: int = 0
