@@ -17,7 +17,9 @@ quantities every conditional model works with:
                   previous_sibling   outcome of the previous sibling; first-child and
                                      unseen-pair sentinels
 
-              Which fields are used is set by :class:`~plugins.conditional.config.ContextConfig`.
+              Which fields are used is set by :class:`~plugins.conditional.config.ContextConfig`;
+              with no field active the context is empty and a model has only the
+              marginal to go on (the t0 floor).
               A model combines any prefix of the active fields into one index
               (:meth:`ContextEncoder.index`), which gives the table its coarser
               back-off contexts; the MLP and the QCBM use the fields directly.
@@ -230,7 +232,8 @@ class ContextEncoder:
         self.vocabulary = vocabulary
         self.config = config or ContextConfig()
         cfg = self.config
-        use = {"parent": True, "subtree": cfg.use_subtree, "out_degree": cfg.use_out_degree,
+        use = {"parent": cfg.use_parent, "subtree": cfg.use_subtree,
+               "out_degree": cfg.use_out_degree,
                "sibling_subtree": cfg.use_sibling_subtree,
                "previous_sibling": cfg.use_previous_sibling}
         #: active fields, in back-off order
@@ -294,6 +297,9 @@ class ContextEncoder:
               names: Sequence[str] | None = None) -> np.ndarray:
         """Mixed-radix index over the named fields (default: all active ones)."""
         names = self.active if names is None else tuple(names)
+        if not names:
+            raise ValueError("no context fields to index: an empty context has only the "
+                             "marginal, which needs no index")
         idx = np.zeros(np.shape(fields[names[0]]), dtype=np.int64)
         for name in names:
             x = np.asarray(fields[name], dtype=np.int64)

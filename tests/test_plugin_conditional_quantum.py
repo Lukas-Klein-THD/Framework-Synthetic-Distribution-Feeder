@@ -1,7 +1,11 @@
 """Tests for the quantum building blocks of the conditional plugin."""
 
+import os
+
 import numpy as np
 import pytest
+
+from plugins.distribution.config import CHECKPOINT_ROOT
 
 from plugins.conditional.encoding import OutcomeVocabulary
 from plugins.conditional.quantum.ansatz import ROTATIONS
@@ -183,3 +187,83 @@ def test_split_encoding_never_uses_phase_zero(vocabulary):
     parts = m.layout.split(m.basis)
     assert (parts["phase"] > 0).all()
     assert np.array_equal(parts["ampacity"], np.array(PAIRS) // 7)
+
+
+# ── MMD loss ─────────────────────────────────────────────────────────────────
+def test_kernel_matrix_matches_liu_wang_on_two_qubits():
+    from plugins.conditional.quantum.trainer import kernel_matrix
+
+    K = kernel_matrix(2, (0.5, 1.0, 2.0, 4.0))
+    d1 = np.mean([np.exp(-1 / (2 * s)) for s in (0.5, 1, 2, 4)])
+    d2 = np.mean([np.exp(-2 / (2 * s)) for s in (0.5, 1, 2, 4)])
+    expected = np.array([[1, d1, d1, d2], [d1, 1, d2, d1], [d1, d2, 1, d1], [d2, d1, d1, 1]])
+    assert np.allclose(K, expected)
+    assert np.linalg.eigvalsh(kernel_matrix(8, (0.5, 1.0, 2.0, 4.0))).min() > 0
+
+
+@pytest.mark.parametrize("encoding", ["index", "split"])
+def test_full_target_puts_the_outcomes_at_their_basis_states(vocabulary, encoding):
+    from plugins.conditional.quantum.trainer import full_target
+
+    m = ENCODINGS[encoding](vocabulary)
+    target = np.random.default_rng(0).dirichlet(np.ones(m.n_outcomes))
+    full = full_target(m, target)
+    assert len(full) == 2 ** m.n_qubits and full.sum() == pytest.approx(1.0)
+    assert np.allclose(full[m.basis], target) and np.all(full[~m.valid] == 0)
+
+
+def test_mmd_gradient_matches_finite_differences():
+    from plugins.conditional.quantum.ansatz import build_circuit
+    from plugins.conditional.quantum.entanglement import linear
+    from plugins.conditional.quantum.trainer import full_target, kernel_matrix, mmd_gradient, mmd_loss
+
+    layout = Layout([Register("outcome", 3)])
+    m = BasisMap(layout, np.arange(5))
+    qc, theta = build_circuit(3, 2, linear(layout))
+    K = kernel_matrix(3, (0.5, 1.0, 2.0, 4.0))
+    q = full_target(m, np.array([0.4, 0.3, 0.15, 0.1, 0.05]))
+    assert mmd_loss(np.zeros(len(theta)), qc, K, q) > 0
+    values = np.random.default_rng(1).uniform(0, 2 * np.pi, len(theta))
+    h, fd = 1e-5, np.zeros(len(theta))
+    for i in range(len(theta)):
+        e = np.zeros(len(theta)); e[i] = h
+        fd[i] = (mmd_loss(values + e, qc, K, q) - mmd_loss(values - e, qc, K, q)) / (2 * h)
+    assert np.allclose(mmd_gradient(values, qc, K, q), fd, atol=1e-7)
+
+
+def test_losses_follows_the_configured_loss():
+    """The config names the loss, the default is MMD, and an unknown name is refused."""
+    from dataclasses import replace
+
+    from plugins.conditional.config import QCBMConfig
+    from plugins.conditional.quantum.ansatz import build_circuit
+    from plugins.conditional.quantum.entanglement import linear
+    from plugins.conditional.quantum.trainer import kl_loss, losses
+
+    layout = Layout([Register("outcome", 3)])
+    m = BasisMap(layout, np.arange(5))
+    qc, theta = build_circuit(3, 2, linear(layout))
+    target = np.array([0.4, 0.3, 0.15, 0.1, 0.05])
+    values = np.random.default_rng(2).uniform(0, 2 * np.pi, len(theta))
+
+    assert QCBMConfig().loss == "mmd"
+    mmd_fn, _ = losses(qc, m, target, QCBMConfig())
+    kl_fn, _ = losses(qc, m, target, replace(QCBMConfig(), loss="kl"))
+    assert kl_fn(values) == pytest.approx(kl_loss(values, qc, m, target))
+    assert mmd_fn(values) < 1 < kl_fn(values)          # a squared distance, against bits
+    with pytest.raises(ValueError, match="unknown loss"):
+        losses(qc, m, target, replace(QCBMConfig(), loss="js"))
+
+
+def test_a_checkpoint_without_a_loss_field_is_read_as_kl(tmp_path):
+    """Checkpoints predate the loss setting; they must not inherit today's default."""
+    import torch
+
+    from plugins.conditional.models import load_model
+
+    recorded = os.path.join(CHECKPOINT_ROOT, "conditional", "qcbm_index.pt")
+    if not os.path.exists(recorded):
+        pytest.skip("no recorded checkpoint on this machine")
+    state = torch.load(recorded, weights_only=False)
+    assert "loss" not in state["qcbm"], "this test only means anything for an old checkpoint"
+    assert load_model(recorded).config.loss == "kl"

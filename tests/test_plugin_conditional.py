@@ -160,6 +160,22 @@ def test_fields_require_top_down_values():
         enc.fields(tree, empty, empty, np.array([0]), np.array([4]))   # parent 2 not set
 
 
+def test_t0_has_no_context_at_all():
+    """The t0 rung conditions on nothing: every row gets the training marginal."""
+    f = small_tree()
+    context, table = LADDER["t0"]
+    enc = ContextEncoder(OutcomeVocabulary().fit([f]), context)
+    assert enc.active == () and enc.levels() == []
+    fields, targets = enc.encode_feeders([f], np.random.default_rng(0))
+    model = BackoffTable(enc, table).fit(fields, targets)
+    rows = len(targets["outcome"])
+    np.testing.assert_allclose(
+        model.tables["outcome"].probs(enc, fields),
+        np.tile(marginal(targets["outcome"], model.vocabulary.n_outcomes), (rows, 1)))
+    with pytest.raises(ValueError, match="no context fields"):
+        enc.index(fields)
+
+
 def test_config_switches_fields():
     voc = OutcomeVocabulary().fit([small_tree()])
     enc = ContextEncoder(voc, ContextConfig(use_subtree=False, use_sibling_subtree=False,
@@ -516,7 +532,8 @@ def test_training_vocabulary_matches_the_analysis():
 
 #: held-out bits per node on the test split, beta = 5 (analysis/edge_conditions.ipynb and
 #: custom-approach results/2026-11-27_wp1_classical_baseline)
-EXPECTED_BITS = {"t1": 1.745, "t2": 1.264, "t3": 1.152, "t4": 1.052, "t5": 1.024}
+EXPECTED_BITS = {"t0": 3.140, "t1": 1.745, "t2": 1.264, "t3": 1.152, "t4": 1.052,
+                 "t5": 1.024}
 
 
 def test_table_ladder_matches_the_analysis():

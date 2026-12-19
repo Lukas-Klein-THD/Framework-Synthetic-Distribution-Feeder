@@ -12,7 +12,8 @@ sibling):
     level k   the first k active fields
 
 and at every level mixes the counts of the context with the estimate one level
-coarser:
+coarser (with no active field there is no level at all, and the table is the
+marginal itself: the t0 floor):
 
     p_k = (counts_k + beta * p_(k-1)) / (n_k + beta)
 
@@ -92,15 +93,22 @@ def smooth(context_counts: np.ndarray, coarser_probs: np.ndarray, beta: float) -
 
 
 def backoff_probs(marginal_probs: np.ndarray, level_tables: list, level_query_ids: list,
-                  beta: float) -> np.ndarray:
+                  beta: float, n_rows: int | None = None) -> np.ndarray:
     """Probabilities after smoothing through every level, coarse to fine.
 
     marginal_probs   [n_outcomes]                          from marginal()
     level_tables     one (table_ids, table_counts) per level, from count_table()
     level_query_ids  one [n_rows] array of context ids per level (the same rows each time)
+    n_rows           how many rows to answer for; taken from the first level when given
+                     none, so it is only needed for an empty context (t0), which has no
+                     level to take it from
     returns          [n_rows, n_outcomes]
     """
-    n_rows = len(level_query_ids[0])
+    if n_rows is None:
+        if not level_query_ids:
+            raise ValueError("with no back-off levels there is nothing to take the row "
+                             "count from; pass n_rows")
+        n_rows = len(level_query_ids[0])
     probs = np.tile(marginal_probs, (n_rows, 1))
     for (table_ids, table_counts), query_ids in zip(level_tables, level_query_ids):
         context_counts = lookup_counts(table_ids, table_counts, query_ids)
@@ -127,7 +135,9 @@ class _Backoff:
     def probs(self, encoder, fields) -> np.ndarray:
         """[n_rows, n_outcomes] probabilities, smoothed from the marginal to the finest level."""
         level_query_ids = [encoder.index(fields, names) for names in encoder.levels()]
-        return backoff_probs(self.marginal_probs, self.level_tables, level_query_ids, self.beta)
+        rows = len(np.asarray(next(iter(fields.values()))))      # t0 has no level to count
+        return backoff_probs(self.marginal_probs, self.level_tables, level_query_ids,
+                             self.beta, rows)
 
     def state(self) -> dict:
         """Plain Python types only, so ``torch.load(weights_only=True)`` accepts it."""

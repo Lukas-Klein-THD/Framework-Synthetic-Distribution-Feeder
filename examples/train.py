@@ -3,7 +3,7 @@ Train the reference models on the same data.
 
     python examples/train.py --model staged --device cuda
     python examples/train.py --model feedergan-improved --device cuda
-    python examples/train.py --model conditional-table            # all five ladder rungs
+    python examples/train.py --model conditional-table            # all six ladder rungs
     python examples/train.py --model conditional-mlp --rung t5    # the network, t5 context
     python examples/train.py --model conditional-qcbm --encoding index
 
@@ -47,13 +47,16 @@ def main() -> None:
                              "or on every graph")
     parser.add_argument("--stage", default="all", choices=["all", "topology", "attributes"],
                         help="staged model only: train one stage, keep the other's checkpoint")
-    parser.add_argument("--rung", default="all", choices=["t1", "t2", "t3", "t4", "t5", "all"],
+    parser.add_argument("--rung", default="all",
+                        choices=["t0", "t1", "t2", "t3", "t4", "t5", "all"],
                         help="conditional models only: one ladder rung, or all "
-                             "(the MLP skips t1)")
+                             "(the MLP skips t0 and t1)")
     parser.add_argument("--encoding", default="index",
                         help="QCBM only: how outcomes sit on the qubits (index, split)")
     parser.add_argument("--entanglement", default="linear",
                         help="QCBM only: function in quantum/entanglement.py choosing the CX pairs")
+    parser.add_argument("--loss", default="kl", choices=["kl", "mmd"],
+                        help="QCBM only: training loss (kl = cross-entropy in bits, mmd = squared MMD)")
     args = parser.parse_args()
     start = time.time()
 
@@ -92,8 +95,9 @@ def main() -> None:
         from plugins.conditional import config
         from plugins.conditional.training import fit_mlp
 
-        if args.rung == "t1":
-            parser.error("t1 is the factorised table; the MLP takes the context of t2-t5")
+        if args.rung in ("t0", "t1"):
+            parser.error("t0 has no context and t1 is the factorised table; "
+                         "the MLP takes the context of t2-t5")
         source = TensorFeederSource(split=None if args.split == "all" else args.split)
         print(source)
         feeders = list(source)                              # read once, fit every rung
@@ -101,7 +105,8 @@ def main() -> None:
         mlp = config.MLPConfig()
         if args.iterations:
             mlp = replace(mlp, max_epochs=args.iterations)
-        rungs = [r for r in config.LADDER if r != "t1"] if args.rung == "all" else [args.rung]
+        rungs = ([r for r in config.LADDER if r not in ("t0", "t1")]
+                 if args.rung == "all" else [args.rung])
         for rung in rungs:
             context, _ = config.LADDER[rung]
             model, path = fit_mlp(feeders, context, mlp, out_dir=out, name=f"mlp_{rung}")
@@ -117,15 +122,18 @@ def main() -> None:
         print(source)
         out = args.out or config.CHECKPOINT_DIR
         qcbm = replace(config.QCBMConfig(), encoding=args.encoding,
-                       entanglement=args.entanglement)
+                       entanglement=args.entanglement, loss=args.loss)
         if args.iterations:
             qcbm = replace(qcbm, iterations=args.iterations)
         name = f"qcbm_{args.encoding}"
         if args.entanglement != "linear":                   # linear keeps the short name
             name += f"_{args.entanglement}"
+        if args.loss != "kl":                               # kl keeps the short name
+            name += f"_{args.loss}"
         model, path = fit_qcbm(source, qcbm, out_dir=out, name=name)
+        unit = "bits" if args.loss == "kl" else "(squared MMD)"
         print(f"{path}  ({model.basis_map.n_qubits} qubits, {len(model.theta)} angles, "
-              f"{len(model.history)} steps, final loss {model.history[-1]:.4f} bits, "
+              f"{len(model.history)} steps, final loss {model.history[-1]:.4g} {unit}, "
               f"leakage {model.leakage:.4f})")
     elif args.model == "feedergan-improved":
         from dataclasses import replace

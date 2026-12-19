@@ -133,7 +133,14 @@ class QCBMModel(ConditionalModel):
         context = dict(state["context"])
         context["subtree_edges"] = tuple(context["subtree_edges"])    # frozen config: tuple
         encoder = ContextEncoder(vocabulary, ContextConfig(**context))
-        model = cls(encoder, QCBMConfig(**state["qcbm"]))
+        qcbm = dict(state["qcbm"])
+        # A checkpoint written before the loss was configurable was trained on
+        # cross-entropy.  Without this it would inherit whatever the default is today and
+        # misreport which loss produced it.
+        qcbm.setdefault("loss", "kl")
+        if "mmd_sigmas" in qcbm:
+            qcbm["mmd_sigmas"] = tuple(qcbm["mmd_sigmas"])           # frozen config: tuple
+        model = cls(encoder, QCBMConfig(**qcbm))
         model._set_values(state["values"])
         model.history = list(state.get("history", []))
         return model

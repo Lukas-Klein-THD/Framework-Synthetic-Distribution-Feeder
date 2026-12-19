@@ -21,13 +21,16 @@ CHECKPOINT_DIR = os.path.join(CHECKPOINT_ROOT, "conditional")
 
 @dataclass(frozen=True)
 class ContextConfig:
-    """Which fields make up a node's context, beyond the parent's value.
+    """Which fields make up a node's context.
 
     The fields are used in this order: parent, subtree, out-degree, sibling
     subtree, previous sibling.  Models that smooth over coarser contexts (the
-    table) back off along this order.
+    table) back off along this order.  With every switch off the context is empty
+    and a model conditions on nothing at all: the t0 floor.
     """
 
+    #: the parent's (ampacity class, phase); off only for t0, which has no context
+    use_parent: bool = True
     #: subtree-size bin of the node (node + descendants)
     use_subtree: bool = True
     #: the node's own out-degree, capped; carries little beyond the subtree size
@@ -55,8 +58,12 @@ class TableConfig:
     factorised: bool = False
 
 
-#: the WP1 ladder: each rung changes one setting against the one before
+#: the WP1 ladder.  The chain of added context runs t0 -> t2 -> t3 -> t4 -> t5, one
+#: field at a time.  t1 is not a step in that chain: it has t2's context and differs
+#: only in drawing ampacity and phase separately, which makes it t2's control.
 LADDER = {
+    "t0": (ContextConfig(use_parent=False, use_subtree=False, use_sibling_subtree=False,
+                         use_previous_sibling=False), TableConfig()),
     "t1": (ContextConfig(use_subtree=False, use_sibling_subtree=False,
                          use_previous_sibling=False), TableConfig(factorised=True)),
     "t2": (ContextConfig(use_subtree=False, use_sibling_subtree=False,
@@ -129,5 +136,15 @@ class QCBMConfig:
     iterations: int = 300
     #: step size
     lr: float = 0.05
+    #: Adam optimiser parameters
+    beta1: float = 0.9
+    beta2: float = 0.999
+    eps: float = 1e-8
+    #: training loss: "mmd" (squared MMD, Liu & Wang 2018) or "kl" (cross-entropy in bits).
+    #: The two are on different scales and are not comparable; the checkpoints under
+    #: ``conditional/`` were fitted with "kl", before the switch.
+    loss: str = "mmd"
+    #: MMD only: Gaussian kernel bandwidths, exp(-d / (2 sigma)) on the Hamming distance d
+    mmd_sigmas: tuple = (0.5, 1.0, 2.0, 4.0)
     #: initial angles
     seed: int = 0
