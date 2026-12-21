@@ -99,6 +99,28 @@ LADDER = {
 
 
 @dataclass(frozen=True)
+class GroupConfig:
+    """R6: the back-off table over whole sibling groups.
+
+    The levels are the node-wise ladder's idea applied to a group, but a group's
+    size k is not a context field: it decides which alphabet the tuple is drawn
+    from, so there is one table per k and no backing off between sizes.
+    """
+    #: Dirichlet strength towards the next coarser level, as for the node-wise table
+    beta: float = 5.0
+    #: level 1: the parent's (ampacity class, phase)
+    use_parent: bool = True
+    #: level 2: the children's subtree-size bins, as a tuple
+    use_subtree_tuple: bool = True
+    #: the group sizes R6 models at all.  Two, and only two: a pair is the one size
+    #: a QCBM can carry (two 5-qubit registers), and it is the only size with enough
+    #: groups to fit a joint distribution on -- 44,223 in training against 8,821 for
+    #: three, over an alphabet 28 times as large.  A group of any other size is not
+    #: R6's business and is left unscored, for E2 to handle node-wise.
+    sizes: tuple[int, ...] = (2,)
+
+
+@dataclass(frozen=True)
 class MLPConfig:
     """
     Feedforward network for the conditional model.

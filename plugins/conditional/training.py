@@ -17,9 +17,12 @@ import numpy as np
 import torch
 
 from plugins.conditional import config
-from plugins.conditional.config import ContextConfig, MLPConfig, QCBMConfig, TableConfig
+from plugins.conditional.config import (ContextConfig, GroupConfig, MLPConfig, QCBMConfig,
+                                        TableConfig)
 from plugins.conditional.encoding import ContextEncoder, OutcomeVocabulary
+from plugins.conditional.grouping import group_feeders
 from plugins.conditional.models.base import ConditionalModel
+from plugins.conditional.models.group import GroupTable
 from plugins.conditional.models.mlp import MLPModel
 from plugins.conditional.models.qcbm import QCBMModel
 from plugins.conditional.models.table import BackoffTable
@@ -72,6 +75,31 @@ def fit_mlp(source, context: ContextConfig | None = None, mlp: MLPConfig | None 
     """
     return _fit_and_save(source, context, lambda encoder: MLPModel(encoder, mlp),
                          out_dir, name, seed)
+
+
+def fit_group_table(source, context: ContextConfig | None = None,
+                    group: GroupConfig | None = None,
+                    out_dir: str = config.CHECKPOINT_DIR, name: str = "R6",
+                    seed: int = 0) -> tuple[GroupTable, str]:
+    """Fit the joint sibling-group table (R6) and save it as ``<out_dir>/<name>.pt``.
+
+    The plumbing of :func:`fit_table`, with one difference: the rows are sibling
+    groups, not nodes, so the feeders go through :func:`grouping.group_feeders`
+    instead of :meth:`ContextEncoder.encode_feeders`.  ``context`` is still a
+    :class:`ContextConfig` because the group model reads the subtree bins and the
+    sibling order from the same encoder R1-R5 use; its field switches do not apply.
+    ``seed`` breaks ties between equal-sized siblings, as everywhere else.
+    """
+    feeders = list(source)
+    vocabulary = OutcomeVocabulary().fit(feeders)
+    encoder = ContextEncoder(vocabulary, context)
+    rows = group_feeders(encoder, feeders, np.random.default_rng(seed))
+    model = GroupTable(encoder, config=group).fit(rows)
+
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, f"{name}.pt")
+    torch.save(model.state(), path)
+    return model, path
 
 
 def fit_qcbm(source, qcbm: QCBMConfig | None = None,

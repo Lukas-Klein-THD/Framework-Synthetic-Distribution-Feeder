@@ -23,6 +23,7 @@ Line length is not modelled here; it comes from a separate length source.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Sequence
 
 import numpy as np
@@ -31,13 +32,24 @@ import torch
 from gridgen.core.feeder import FeederSchema
 from gridgen.generation.base import AttributeGenerator
 from plugins.conditional.encoding import ContextEncoder
+from plugins.conditional.grouping import group_rows
 from plugins.conditional.models.base import ConditionalModel
+from plugins.conditional.models.group import GroupTable
 from plugins.distribution.data import schema
 
 
 def walk(encoder: ContextEncoder, model: ConditionalModel,
-         adjacencies: Sequence[np.ndarray], rng: np.random.Generator) -> np.ndarray:
-    """Generate every node of every tree top down; return the value codes [B, M]."""
+         adjacencies: Sequence[np.ndarray], rng: np.random.Generator,
+         group_model: GroupTable | None = None) -> np.ndarray:
+    """Generate every node of every tree top down; return the value codes [B, M].
+
+    With a ``group_model`` (R6), a parent whose child count is one the group model
+    covers -- two, and only two -- has all of its children drawn in a single shot
+    from the joint distribution, before the rank loop reaches them.  Every other
+    node is drawn by ``model`` node-wise as before: the root, an only child, and
+    any group of three or more, which stays node-wise until E2 covers it.  The
+    rank loop skips whatever already has a value, so the two paths cannot collide.
+    """
     tree = encoder.structure(adjacencies, rng)           # parents, subtree bins, ranks
     value_code = np.full((tree.B, tree.m), -1)           # -1: not generated yet
     outcome = np.full((tree.B, tree.m), -1)
@@ -52,10 +64,33 @@ def walk(encoder: ContextEncoder, model: ConditionalModel,
         value_code[b, j] = codes
         outcome[b, j] = encoder.vocabulary.outcome_of_code(codes)
 
+    groups = joint = None
+    if group_model is not None:
+        groups = group_rows(tree, value_code, outcome)   # structure only; parents filled below
+        covered = np.nonzero(np.isin(groups.size, group_model.config.sizes))[0]
+        joint = {int(p): covered[groups.parent[covered] == p]
+                 for p in np.unique(groups.parent[covered])}
+
+    def generate_group(take):
+        """Draw every child of these groups at once, from the joint model."""
+        feeder, parent = groups.feeder[take], groups.parent[take]
+        rows = replace(groups, feeder=feeder, parent=parent, size=groups.size[take],
+                       member=groups.member[take], subtree_bin=groups.subtree_bin[take],
+                       outcome=groups.outcome[take],
+                       parent_code=value_code[feeder, parent])   # the parent is already drawn
+        codes = group_model.sample(rows, rng)
+        for column in range(codes.shape[1]):
+            present = rows.member[:, column] >= 0
+            b, j = feeder[present], rows.member[present, column]
+            value_code[b, j] = codes[present, column]
+            outcome[b, j] = encoder.vocabulary.outcome_of_code(codes[present, column])
+
     generate(tree.parent == -1)                          # the roots
     for p in range(tree.m):                              # every node, as a possible parent
+        if joint and p in joint:
+            generate_group(joint[p])                     # its children, jointly
         for r in range(tree.max_rank + 1):               # its children, rank 0, 1, 2, ...
-            generate((tree.parent == p) & (tree.rank == r))
+            generate((tree.parent == p) & (tree.rank == r) & (value_code < 0))
     return value_code
 
 
@@ -67,6 +102,10 @@ class ConditionalAttributes(AttributeGenerator):
     model:
         A fitted :class:`ConditionalModel`; it carries its own encoder, so model and
         encoding always match.
+    group_model:
+        An optional fitted :class:`GroupTable` (R6).  Where it covers a parent's child
+        count, that parent's children come from it jointly; everything else comes from
+        ``model``.  Both must share an encoder for the contexts to mean the same thing.
     lengths:
         Any attribute generator that produces ``"length"`` (in practice the staged
         MDN); its other attributes are ignored.
@@ -78,10 +117,11 @@ class ConditionalAttributes(AttributeGenerator):
     categories = ()
 
     def __init__(self, model: ConditionalModel, lengths: AttributeGenerator,
-                 batch_size: int = 256):
+                 batch_size: int = 256, group_model: GroupTable | None = None):
         self.model = model
         self.lengths = lengths
         self.batch_size = batch_size
+        self.group_model = group_model
 
     @property
     def schema(self) -> FeederSchema:
@@ -101,7 +141,7 @@ class ConditionalAttributes(AttributeGenerator):
             chunk = adjacencies[start:start + self.batch_size]
             torch.manual_seed(int(rng.integers(2**31)))  # the length source samples with torch
             lengths = self.lengths.generate(chunk)
-            codes = walk(self.model.encoder, self.model, chunk, rng)
+            codes = walk(self.model.encoder, self.model, chunk, rng, self.group_model)
             ampacity, phase = self.model.vocabulary.decode_code(codes)
             for i in range(len(chunk)):
                 out.append({"length": np.asarray(lengths[i]["length"], dtype=np.float32),

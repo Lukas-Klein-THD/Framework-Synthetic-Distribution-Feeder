@@ -317,7 +317,7 @@ def test_table_survives_a_checkpoint(tmp_path, factorised):
 
 
 # ── training and loading ─────────────────────────────────────────────────────
-@pytest.mark.parametrize("rung", ["R2_control", "R5"])
+@pytest.mark.parametrize("rung", ["R2", "R5"])
 def test_fit_table_writes_a_checkpoint_that_load_model_rebuilds(tmp_path, rung):
     """The checkpoint alone is enough: the loaded encoder scores like the fitted model."""
     context, table = LADDER[rung]
