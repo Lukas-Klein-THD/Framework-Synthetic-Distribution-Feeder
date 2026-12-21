@@ -19,6 +19,7 @@ outputs/
 /data/
 /tensors/
 /scratch/
+/results/
 
 # editors / OS
 .vscode/

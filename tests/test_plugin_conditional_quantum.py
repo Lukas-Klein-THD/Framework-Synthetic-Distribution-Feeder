@@ -108,6 +108,7 @@ def test_conductor_bits():
 @pytest.mark.parametrize("name, n_qubits, basis_16, leak", [
     ("index", 5, 16, 4 / 32),
     ("split", 8, 5 + (7 << 5), 228 / 256),                      # 325 A (class 5), abc
+    ("phase_one_hot", 12, 5 + (64 << 5), 4068 / 4096),          # the same, one-hot: 1 << 6
 ])
 def test_encodings(vocabulary, name, n_qubits, basis_16, leak):
     m = ENCODINGS[name](vocabulary)
@@ -125,7 +126,8 @@ def _qcbm(vocabulary, **cfg):
     return QCBMModel(ContextEncoder(vocabulary), QCBMConfig(**cfg))
 
 
-@pytest.mark.parametrize("encoding, n_qubits", [("index", 5), ("split", 8)])
+@pytest.mark.parametrize("encoding, n_qubits",
+                         [("index", 5), ("split", 8), ("phase_one_hot", 12)])
 def test_qcbm_builds_its_circuit(vocabulary, encoding, n_qubits):
     model = _qcbm(vocabulary, encoding=encoding, n_layers=2)
     assert model.circuit.num_qubits == n_qubits
@@ -189,6 +191,16 @@ def test_split_encoding_never_uses_phase_zero(vocabulary):
     assert np.array_equal(parts["ampacity"], np.array(PAIRS) // 7)
 
 
+def test_phase_one_hot_sets_exactly_one_phase_qubit(vocabulary):
+    """One qubit per phase code, so every valid pattern has Hamming weight 1."""
+    m = ENCODINGS["phase_one_hot"](vocabulary)
+    parts = m.layout.split(m.basis)
+    assert (parts["phase"] > 0).all()
+    assert ((parts["phase"] & (parts["phase"] - 1)) == 0).all()     # a power of two
+    assert np.array_equal(parts["phase"], 1 << (np.array(PAIRS) % 7))
+    assert np.array_equal(parts["ampacity"], np.array(PAIRS) // 7)
+
+
 # ── MMD loss ─────────────────────────────────────────────────────────────────
 def test_kernel_matrix_matches_liu_wang_on_two_qubits():
     from plugins.conditional.quantum.trainer import kernel_matrix
@@ -231,14 +243,14 @@ def test_mmd_gradient_matches_finite_differences():
     assert np.allclose(mmd_gradient(values, qc, K, q), fd, atol=1e-7)
 
 
-def test_losses_follows_the_configured_loss():
+def test_loss_and_gradient_follows_the_configured_loss():
     """The config names the loss, the default is MMD, and an unknown name is refused."""
     from dataclasses import replace
 
     from plugins.conditional.config import QCBMConfig
     from plugins.conditional.quantum.ansatz import build_circuit
     from plugins.conditional.quantum.entanglement import linear
-    from plugins.conditional.quantum.trainer import kl_loss, losses
+    from plugins.conditional.quantum.trainer import kl_loss, loss_and_gradient
 
     layout = Layout([Register("outcome", 3)])
     m = BasisMap(layout, np.arange(5))
@@ -247,12 +259,12 @@ def test_losses_follows_the_configured_loss():
     values = np.random.default_rng(2).uniform(0, 2 * np.pi, len(theta))
 
     assert QCBMConfig().loss == "mmd"
-    mmd_fn, _ = losses(qc, m, target, QCBMConfig())
-    kl_fn, _ = losses(qc, m, target, replace(QCBMConfig(), loss="kl"))
+    mmd_fn, _ = loss_and_gradient(qc, m, target, QCBMConfig())
+    kl_fn, _ = loss_and_gradient(qc, m, target, replace(QCBMConfig(), loss="kl"))
     assert kl_fn(values) == pytest.approx(kl_loss(values, qc, m, target))
     assert mmd_fn(values) < 1 < kl_fn(values)          # a squared distance, against bits
     with pytest.raises(ValueError, match="unknown loss"):
-        losses(qc, m, target, replace(QCBMConfig(), loss="js"))
+        loss_and_gradient(qc, m, target, replace(QCBMConfig(), loss="js"))
 
 
 def test_a_checkpoint_without_a_loss_field_is_read_as_kl(tmp_path):
@@ -267,3 +279,51 @@ def test_a_checkpoint_without_a_loss_field_is_read_as_kl(tmp_path):
     state = torch.load(recorded, weights_only=False)
     assert "loss" not in state["qcbm"], "this test only means anything for an old checkpoint"
     assert load_model(recorded).config.loss == "kl"
+
+
+@pytest.mark.parametrize("loss_name", ["mmd", "kl"])
+def test_train_runs_a_few_steps_and_returns_a_history(loss_name):
+    """Exercise train() itself: the unit tests above never called it, so a name that
+    shadowed a module-level function inside it went unnoticed."""
+    from dataclasses import replace
+
+    from plugins.conditional.config import QCBMConfig
+    from plugins.conditional.quantum.ansatz import build_circuit
+    from plugins.conditional.quantum.entanglement import linear
+    from plugins.conditional.quantum.trainer import train
+
+    layout = Layout([Register("outcome", 3)])
+    m = BasisMap(layout, np.arange(5))
+    qc, theta = build_circuit(3, 2, linear(layout))
+    target = np.array([0.4, 0.3, 0.15, 0.1, 0.05])
+
+    cfg = replace(QCBMConfig(), loss=loss_name, iterations=3, seed=0)
+    values, history = train(qc, m, target, cfg)
+    assert len(values) == len(theta)
+    assert len(history) == 3 and all(np.isfinite(history))
+    assert history[-1] < history[0]                   # three Adam steps should help
+
+
+def test_train_returns_the_best_angles_not_the_last():
+    """A run that ends mid-oscillation must not report where the last step happened to
+    leave it: the angles that come back are the ones that scored lowest."""
+    from dataclasses import replace
+
+    from plugins.conditional.config import QCBMConfig
+    from plugins.conditional.quantum.ansatz import build_circuit
+    from plugins.conditional.quantum.entanglement import linear
+    from plugins.conditional.quantum.executor import probabilities
+    from plugins.conditional.quantum.trainer import loss_and_gradient, train
+
+    layout = Layout([Register("outcome", 3)])
+    m = BasisMap(layout, np.arange(5))
+    qc, theta = build_circuit(3, 2, linear(layout))
+    target = np.array([0.4, 0.3, 0.15, 0.1, 0.05])
+
+    # a learning rate far too large, so the run bounces instead of settling
+    cfg = replace(QCBMConfig(), loss="mmd", iterations=40, lr=2.0, seed=0)
+    values, history = train(qc, m, target, cfg)
+    assert min(history) < history[-1], "this test needs a run that ends above its best"
+
+    loss_fn, _ = loss_and_gradient(qc, m, target, cfg)
+    assert loss_fn(values) == pytest.approx(min(history))

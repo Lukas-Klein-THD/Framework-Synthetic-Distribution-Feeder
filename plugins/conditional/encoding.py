@@ -19,7 +19,7 @@ quantities every conditional model works with:
 
               Which fields are used is set by :class:`~plugins.conditional.config.ContextConfig`;
               with no field active the context is empty and a model has only the
-              marginal to go on (the t0 floor).
+              marginal to go on (the R1 floor).
               A model combines any prefix of the active fields into one index
               (:meth:`ContextEncoder.index`), which gives the table its coarser
               back-off contexts; the MLP and the QCBM use the fields directly.

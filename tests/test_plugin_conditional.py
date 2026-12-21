@@ -160,10 +160,10 @@ def test_fields_require_top_down_values():
         enc.fields(tree, empty, empty, np.array([0]), np.array([4]))   # parent 2 not set
 
 
-def test_t0_has_no_context_at_all():
-    """The t0 rung conditions on nothing: every row gets the training marginal."""
+def test_r1_has_no_context_at_all():
+    """The R1 rung conditions on nothing: every row gets the training marginal."""
     f = small_tree()
-    context, table = LADDER["t0"]
+    context, table = LADDER["R1"]
     enc = ContextEncoder(OutcomeVocabulary().fit([f]), context)
     assert enc.active == () and enc.levels() == []
     fields, targets = enc.encode_feeders([f], np.random.default_rng(0))
@@ -197,10 +197,16 @@ def test_lookup_gives_zeros_for_unseen_contexts():
     assert rows.tolist() == [[0, 2, 1], [0, 0, 0], [2, 0, 0], [0, 0, 0]]
 
 
-def test_marginal_is_smoothed_and_never_zero():
+def test_marginal_is_the_relative_frequency():
     np.testing.assert_allclose(marginal(np.array([0] * 6 + [1] * 3 + [2]), 3),
-                               np.array([6.5, 3.5, 1.5]) / 11.5)
-    assert np.all(marginal(np.array([0, 0, 2]), 4) > 0)        # outcomes 1 and 3 never occur
+                               np.array([6, 3, 1]) / 10)
+
+
+def test_marginal_is_zero_for_an_outcome_that_does_not_occur():
+    # not smoothed: on a vocabulary fitted on the same data this cannot happen, and
+    # a fit under a vocabulary from elsewhere must not hide the gap
+    np.testing.assert_allclose(marginal(np.array([0, 0, 2]), 4),
+                               np.array([2, 0, 1, 0]) / 3)
 
 
 def test_backoff_stops_at_the_finest_seen_level():
@@ -210,9 +216,9 @@ def test_backoff_stops_at_the_finest_seen_level():
     tables = [count_table(level1, outcomes, 3), count_table(level2, outcomes, 3)]
     probs = backoff_probs(marginal(outcomes, 3), tables,
                           [np.array([1, 1, 5]), np.array([11, 99, 99])], beta=5.0)
-    np.testing.assert_allclose(probs, [[0.171, 0.568, 0.261],     # seen at both levels
-                                       [0.239, 0.596, 0.165],     # seen at level 1 only
-                                       [0.478, 0.391, 0.130]],    # seen at neither: marginal
+    np.testing.assert_allclose(probs, [[0.179, 0.571, 0.250],     # seen at both levels
+                                       [0.250, 0.600, 0.150],     # seen at level 1 only
+                                       [0.500, 0.400, 0.100]],    # seen at neither: marginal
                                atol=1e-3)
 
 
@@ -311,7 +317,7 @@ def test_table_survives_a_checkpoint(tmp_path, factorised):
 
 
 # ── training and loading ─────────────────────────────────────────────────────
-@pytest.mark.parametrize("rung", ["t1", "t5"])
+@pytest.mark.parametrize("rung", ["R2_control", "R5"])
 def test_fit_table_writes_a_checkpoint_that_load_model_rebuilds(tmp_path, rung):
     """The checkpoint alone is enough: the loaded encoder scores like the fitted model."""
     context, table = LADDER[rung]
@@ -385,7 +391,7 @@ def test_mlp_fit_is_deterministic_for_a_seed():
 def test_mlp_survives_a_checkpoint(tmp_path):
     """Saved with torch and loaded in its safe mode through load_model, the model is unchanged."""
     import torch
-    enc, fields, targets = _encoded_small_tree(LADDER["t3"][0])
+    enc, fields, targets = _encoded_small_tree(LADDER["R3"][0])
     model = MLPModel(enc, MLPConfig(max_epochs=5, batch_size=4)).fit(fields, targets)
     path = tmp_path / "mlp.pt"
     torch.save(model.state(), path)
@@ -399,10 +405,10 @@ def test_mlp_survives_a_checkpoint(tmp_path):
 
 
 def test_fit_mlp_writes_a_checkpoint_that_load_model_rebuilds(tmp_path):
-    context = LADDER["t5"][0]
+    context = LADDER["R5"][0]
     model, path = fit_mlp([small_tree()], context, MLPConfig(max_epochs=5, batch_size=4),
-                          out_dir=str(tmp_path / "out"), name="mlp_t5")
-    assert path == str(tmp_path / "out" / "mlp_t5.pt")
+                          out_dir=str(tmp_path / "out"), name="mlp_R5")
+    assert path == str(tmp_path / "out" / "mlp_R5.pt")
     loaded = load_model(path)
     assert isinstance(loaded, MLPModel) and loaded.encoder.config == context
     fields, targets = loaded.encoder.encode_feeders([small_tree()], np.random.default_rng(0))
@@ -532,8 +538,8 @@ def test_training_vocabulary_matches_the_analysis():
 
 #: held-out bits per node on the test split, beta = 5 (analysis/edge_conditions.ipynb and
 #: custom-approach results/2026-11-27_wp1_classical_baseline)
-EXPECTED_BITS = {"t0": 3.140, "t1": 1.745, "t2": 1.264, "t3": 1.152, "t4": 1.052,
-                 "t5": 1.024}
+EXPECTED_BITS = {"R1": 3.140, "R2_control": 1.745, "R2": 1.264, "R3": 1.152,
+                 "R4": 1.052, "R5": 1.024}
 
 
 def test_table_ladder_matches_the_analysis():

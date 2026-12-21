@@ -314,7 +314,7 @@ def main() -> None:
     p.add_argument("--gen-seeds", type=int, nargs="+", default=[0, 1, 2, 3, 4],
                    help="sampling seeds of the generated attributes")
     p.add_argument("--rungs", nargs="+", default=list(config.LADDER),
-                   help="checkpoint names in --checkpoints: t1-t5 (tables), mlp_t2-mlp_t5, ...")
+                   help="checkpoint names in --checkpoints: R1-R5 (tables), mlp_R2-mlp_R5, ...")
     p.add_argument("--checkpoints", default=config.CHECKPOINT_DIR,
                    help="folder with <rung>.pt from examples/train.py --model conditional-table "
                         "or conditional-mlp")

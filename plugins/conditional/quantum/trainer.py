@@ -103,7 +103,7 @@ def mmd_gradient(values, circuit, K, q_full) -> np.ndarray:
 LOSSES = ("kl", "mmd")
 
 
-def losses(circuit, basis_map, target, config):
+def loss_and_gradient(circuit, basis_map, target, config):
     """The (loss, gradient) pair named by ``config.loss``, as functions of the angles.
 
     "kl" scores the 28 outcomes in bits; "mmd" scores all 2**n measurement results, so
@@ -125,8 +125,14 @@ def train(circuit, basis_map, target, config) -> tuple[np.ndarray, list[float]]:
 
     config.loss picks the loss: "kl" (cross-entropy in bits over the 28 outcomes)
     or "mmd" (squared MMD over all 2**n results, kernel bandwidths config.mmd_sigmas).
+
+    Returns the angles of the *best* step and the loss at every step.  Those are usually
+    the last step's angles, because the loss descends; they differ when a run is still
+    oscillating when the budget ends, and then the best is the one to keep.  Compare
+    ``min(losses)`` against ``losses[-1]``, and where in the history the best sits: a best
+    at the final step means the circuit was still improving and the budget was too short.
     """
-    loss_fn, grad_fn = losses(circuit, basis_map, target, config)
+    loss_fn, grad_fn = loss_and_gradient(circuit, basis_map, target, config)
 
     # Starting angles
     rng = np.random.default_rng(config.seed)
@@ -134,10 +140,13 @@ def train(circuit, basis_map, target, config) -> tuple[np.ndarray, list[float]]:
     losses = []
     m = np.zeros_like(values)
     v = np.zeros_like(values)
+    best, best_values = np.inf, values.copy()
 
     for t in range(1, config.iterations + 1):
         l = loss_fn(values)
         losses.append(l)
+        if l < best:                       # the angles that actually scored best, not the
+            best, best_values = l, values.copy()   # ones the last step happened to leave
 
         g = grad_fn(values)
         m = config.beta1 * m + (1 - config.beta1) * g
@@ -146,4 +155,4 @@ def train(circuit, basis_map, target, config) -> tuple[np.ndarray, list[float]]:
         v_hat = v / (1 - config.beta2**t)
         values -= config.lr * m_hat / (np.sqrt(v_hat) + config.eps)
 
-    return values, losses
+    return best_values, losses

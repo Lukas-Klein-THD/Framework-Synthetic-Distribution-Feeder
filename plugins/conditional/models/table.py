@@ -7,13 +7,13 @@ context has none.  The table therefore backs off along the context fields in
 their configured order (parent, subtree, out-degree, sibling subtree, previous
 sibling):
 
-    level 0   the marginal over all training nodes (add-0.5, so never 0)
+    level 0   the marginal over all training nodes
     level 1   the parent's value alone
     level k   the first k active fields
 
 and at every level mixes the counts of the context with the estimate one level
 coarser (with no active field there is no level at all, and the table is the
-marginal itself: the t0 floor):
+marginal itself: the R1 floor):
 
     p_k = (counts_k + beta * p_(k-1)) / (n_k + beta)
 
@@ -70,12 +70,20 @@ def lookup_counts(table_ids: np.ndarray, table_counts: np.ndarray,
 
 
 def marginal(outcomes: np.ndarray, n_outcomes: int) -> np.ndarray:
-    """How common each outcome is over all training nodes, [n_outcomes]; never 0.
+    """How common each outcome is over all training nodes, [n_outcomes].
 
-    Formula: (count of each outcome + 0.5) / (number of nodes + 0.5 · n_outcomes)
+    Formula: count of each outcome / number of nodes, the relative frequency.
+
+    Not smoothed: a vocabulary fitted on the feeders it is then counted on gives
+    every outcome at least one observation, so no entry is 0.  On the training
+    split the rarest of the 28 pairs has 21 observations, the rarest phase code
+    1364 and the rarest ampacity class 50 (the factorised table counts those two
+    alphabets separately).  A fit whose vocabulary comes from elsewhere (a
+    checkpoint) and misses an outcome leaves a 0 here, and a node of that outcome
+    then costs infinitely many bits.
     """
     counts = np.bincount(outcomes, minlength=n_outcomes)
-    return (counts + 0.5) / (len(outcomes) + 0.5 * n_outcomes)
+    return counts / len(outcomes)
 
 
 def smooth(context_counts: np.ndarray, coarser_probs: np.ndarray, beta: float) -> np.ndarray:
@@ -100,7 +108,7 @@ def backoff_probs(marginal_probs: np.ndarray, level_tables: list, level_query_id
     level_tables     one (table_ids, table_counts) per level, from count_table()
     level_query_ids  one [n_rows] array of context ids per level (the same rows each time)
     n_rows           how many rows to answer for; taken from the first level when given
-                     none, so it is only needed for an empty context (t0), which has no
+                     none, so it is only needed for an empty context (R1), which has no
                      level to take it from
     returns          [n_rows, n_outcomes]
     """
@@ -135,7 +143,7 @@ class _Backoff:
     def probs(self, encoder, fields) -> np.ndarray:
         """[n_rows, n_outcomes] probabilities, smoothed from the marginal to the finest level."""
         level_query_ids = [encoder.index(fields, names) for names in encoder.levels()]
-        rows = len(np.asarray(next(iter(fields.values()))))      # t0 has no level to count
+        rows = len(np.asarray(next(iter(fields.values()))))      # R1 has no level to count
         return backoff_probs(self.marginal_probs, self.level_tables, level_query_ids,
                              self.beta, rows)
 

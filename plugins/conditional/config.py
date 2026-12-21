@@ -26,10 +26,10 @@ class ContextConfig:
     The fields are used in this order: parent, subtree, out-degree, sibling
     subtree, previous sibling.  Models that smooth over coarser contexts (the
     table) back off along this order.  With every switch off the context is empty
-    and a model conditions on nothing at all: the t0 floor.
+    and a model conditions on nothing at all: the R1 floor.
     """
 
-    #: the parent's (ampacity class, phase); off only for t0, which has no context
+    #: the parent's (ampacity class, phase); off only for R1, which has no context
     use_parent: bool = True
     #: subtree-size bin of the node (node + descendants)
     use_subtree: bool = True
@@ -58,19 +58,43 @@ class TableConfig:
     factorised: bool = False
 
 
-#: the WP1 ladder.  The chain of added context runs t0 -> t2 -> t3 -> t4 -> t5, one
-#: field at a time.  t1 is not a step in that chain: it has t2's context and differs
-#: only in drawing ampacity and phase separately, which makes it t2's control.
+#: the WP1 ladder, under the names the thesis gives the reference models.  The chain of
+#: added context runs R1 -> R2 -> R3 -> R4 -> R5, one field at a time.  R2_control is
+#: not a step in that chain: it has R2's context and differs only in drawing ampacity
+#: and phase separately, which makes it R2's control.  R6, the joint-sibling model of
+#: E3, has no entry yet.
 LADDER = {
-    "t0": (ContextConfig(use_parent=False, use_subtree=False, use_sibling_subtree=False,
+    # No context baseline
+    "R1": (ContextConfig(use_parent=False,
+                         use_subtree=False,
+                         use_sibling_subtree=False,
                          use_previous_sibling=False), TableConfig()),
-    "t1": (ContextConfig(use_subtree=False, use_sibling_subtree=False,
-                         use_previous_sibling=False), TableConfig(factorised=True)),
-    "t2": (ContextConfig(use_subtree=False, use_sibling_subtree=False,
+
+    # Parent context only
+    "R2": (ContextConfig(use_parent=True,
+                         use_subtree=False,
+                         use_sibling_subtree=False,
                          use_previous_sibling=False), TableConfig()),
-    "t3": (ContextConfig(use_sibling_subtree=False, use_previous_sibling=False), TableConfig()),
-    "t4": (ContextConfig(use_previous_sibling=False), TableConfig()),
-    "t5": (ContextConfig(), TableConfig()),
+
+    # Parent context and subtree size
+    "R3": (ContextConfig(use_parent=True,
+                         use_subtree=True,
+                         use_sibling_subtree=False,
+                         use_previous_sibling=False), TableConfig()),
+
+    # Parent context, subtree size and sibling subtree size                
+    "R4": (ContextConfig(use_parent=True,
+                         use_subtree=True,
+                         use_sibling_subtree=True,
+                         use_previous_sibling=False), TableConfig()),
+
+    # Parent context, subtree size, sibling subtree size and previous sibling outcome = Sibling conditioning
+    "R5": (ContextConfig(use_parent=True,
+                         use_subtree=True,
+                         use_sibling_subtree=True,
+                         use_previous_sibling=True), TableConfig()),
+
+    # Joint sibling generation with parent and subtree context from both siblings
 }
 
 
@@ -133,7 +157,7 @@ class QCBMConfig:
 
     # ── training (read by quantum.trainer) ──
     #: optimiser steps
-    iterations: int = 300
+    iterations: int = 500
     #: step size
     lr: float = 0.05
     #: Adam optimiser parameters
@@ -145,6 +169,6 @@ class QCBMConfig:
     #: ``conditional/`` were fitted with "kl", before the switch.
     loss: str = "mmd"
     #: MMD only: Gaussian kernel bandwidths, exp(-d / (2 sigma)) on the Hamming distance d
-    mmd_sigmas: tuple = (0.5, 1.0, 2.0, 4.0)
+    mmd_sigmas: tuple = (0.01, 0.1, 1, 10, 100)
     #: initial angles
     seed: int = 0

@@ -6,11 +6,15 @@ outcomes; this module maps those outcomes to the circuit's measurement results.
 A circuit on n qubits gives 2**n probabilities; :class:`BasisMap` says which of
 them belongs to which outcome, and which belong to none (leakage).
 
-Two encodings:
+Three encodings:
 
-    index   one register; result k is outcome k (5 qubits for 28 outcomes)
-    split   an ampacity register (class number) and a phase register with one
-            qubit per conductor (a = 1, b = 2, c = 4, abc = 7); 8 qubits
+    index          one register; result k is outcome k (5 qubits for 28 outcomes)
+    split          an ampacity register (class number) and a phase register with one
+                   qubit per conductor (a = 1, b = 2, c = 4, abc = 7); 8 qubits
+    phase_one_hot  the same ampacity register, and one qubit per phase *code*, so
+                   exactly one of the 7 is set (a = 1, b = 2, ... abc = 64); 12 qubits.
+                   Every phase pattern is then one Hamming step from every other,
+                   where under ``split`` ab and c are three steps apart.
 
 A new encoding is one function ``vocabulary -> BasisMap`` added to ENCODINGS.
 """
@@ -83,5 +87,23 @@ def split_encoding(vocabulary: OutcomeVocabulary) -> BasisMap:
     return BasisMap(layout, basis)
 
 
+def phase_one_hot_encoding(vocabulary: OutcomeVocabulary) -> BasisMap:
+    """Ampacity class on one register, one qubit per phase code on another.
+
+    The phase register holds ``1 << phase_code`` rather than the conductor bits, so
+    every valid pattern has Hamming weight 1 and no two phases differ by more than two
+    bits.  It costs four more qubits than ``split`` (4068 of 4096 states carry no
+    outcome) and is the encoding to use when the kernel's notion of "nearby" should not
+    rank one phase as closer to another.
+    """
+    amp_class = vocabulary.pairs // N_PHASES
+    phase_code = vocabulary.pairs % N_PHASES
+    n_amp_qubits = max(1, (vocabulary.n_ampacity - 1).bit_length())
+    layout = Layout([Register("ampacity", n_amp_qubits), Register("phase", N_PHASES)])
+    basis = layout.join({"ampacity": amp_class, "phase": np.left_shift(1, phase_code)})
+    return BasisMap(layout, basis)
+
+
 #: name -> function building the BasisMap from the vocabulary
-ENCODINGS = {"index": index_encoding, "split": split_encoding}
+ENCODINGS = {"index": index_encoding, "split": split_encoding,
+             "phase_one_hot": phase_one_hot_encoding}

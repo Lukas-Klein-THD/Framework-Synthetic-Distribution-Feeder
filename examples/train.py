@@ -4,7 +4,7 @@ Train the reference models on the same data.
     python examples/train.py --model staged --device cuda
     python examples/train.py --model feedergan-improved --device cuda
     python examples/train.py --model conditional-table            # all six ladder rungs
-    python examples/train.py --model conditional-mlp --rung t5    # the network, t5 context
+    python examples/train.py --model conditional-mlp --rung R5    # the network, R5 context
     python examples/train.py --model conditional-qcbm --encoding index
 
 All models read the same source: every feeder and sub-feeder with at least
@@ -12,8 +12,8 @@ M = 128 nodes, truncated to its first 128 BFS nodes.  Checkpoints go to
 ``checkpoints/<model>/``; the comparison uses the final checkpoint of each.
 The conditional tables are fitted by counting, so ``--device`` and
 ``--iterations`` do not apply to them; ``--rung`` picks one ladder rung.
-The conditional MLP trains on the CPU with the context of a rung (t2-t5; t1 is
-the factorised table, which has no network counterpart) and is saved as
+The conditional MLP trains on the CPU with the context of a rung (R2-R5; R2_control
+is the factorised table, which has no network counterpart) and is saved as
 ``mlp_<rung>.pt`` next to the tables; ``--iterations`` caps its epochs.
 The unconditional QCBM learns the outcome distribution of all training nodes
 (no context, so ``--rung`` does not apply) and is saved as
@@ -48,9 +48,9 @@ def main() -> None:
     parser.add_argument("--stage", default="all", choices=["all", "topology", "attributes"],
                         help="staged model only: train one stage, keep the other's checkpoint")
     parser.add_argument("--rung", default="all",
-                        choices=["t0", "t1", "t2", "t3", "t4", "t5", "all"],
+                        choices=["R1", "R2_control", "R2", "R3", "R4", "R5", "all"],
                         help="conditional models only: one ladder rung, or all "
-                             "(the MLP skips t0 and t1)")
+                             "(the MLP skips R1 and R2_control)")
     parser.add_argument("--encoding", default="index",
                         help="QCBM only: how outcomes sit on the qubits (index, split)")
     parser.add_argument("--entanglement", default="linear",
@@ -95,9 +95,9 @@ def main() -> None:
         from plugins.conditional import config
         from plugins.conditional.training import fit_mlp
 
-        if args.rung in ("t0", "t1"):
-            parser.error("t0 has no context and t1 is the factorised table; "
-                         "the MLP takes the context of t2-t5")
+        if args.rung in ("R1", "R2_control"):
+            parser.error("R1 has no context and R2_control is the factorised table; "
+                         "the MLP takes the context of R2-R5")
         source = TensorFeederSource(split=None if args.split == "all" else args.split)
         print(source)
         feeders = list(source)                              # read once, fit every rung
@@ -105,7 +105,7 @@ def main() -> None:
         mlp = config.MLPConfig()
         if args.iterations:
             mlp = replace(mlp, max_epochs=args.iterations)
-        rungs = ([r for r in config.LADDER if r not in ("t0", "t1")]
+        rungs = ([r for r in config.LADDER if r not in ("R1", "R2_control")]
                  if args.rung == "all" else [args.rung])
         for rung in rungs:
             context, _ = config.LADDER[rung]
