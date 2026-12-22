@@ -47,24 +47,22 @@ def kernel_matrix(n_qubits: int, sigmas: list[float]) -> np.ndarray:
     """
     n_states = 2**n_qubits
 
-    # Binary representation of basis states
-    states = (
-        np.arange(n_states)[:, None] >> np.arange(n_qubits)
-    ) & 1
+    # Pairwise Hamming distances: the bits set in i XOR j, counted one qubit at a time and
+    # in one byte each.  At 12 qubits there are 17 million pairs, and a sweep holds this
+    # once per worker.
+    states = np.arange(n_states, dtype=np.int32)
+    differs = states[:, None] ^ states[None, :]
+    distances = np.zeros((n_states, n_states), dtype=np.uint8)
+    for qubit in range(n_qubits):
+        distances += ((differs >> qubit) & 1).astype(np.uint8)
 
-    # Pairwise squared Euclidean distances
-    distances = np.sum(
-        (states[:, None, :] - states[None, :, :])**2,
-        axis=-1,
-    )
-
-    # Mixture of Gaussian kernels
-    K = np.zeros((n_states, n_states))
-
+    # Mixture of Gaussian kernels.  A distance is one of 0..n_qubits, so the kernel is
+    # worked out once per distance and looked up.
+    by_distance = np.zeros(n_qubits + 1)
     for sigma in sigmas:
-        K += np.exp(-distances / (2 * sigma))
+        by_distance += np.exp(-np.arange(n_qubits + 1) / (2 * sigma))
 
-    return K / len(sigmas)
+    return (by_distance / len(sigmas))[distances]
 
 
 def full_target(basis_map, target) -> np.ndarray:
@@ -120,6 +118,28 @@ def loss_and_gradient(circuit, basis_map, target, config):
             lambda v: kl_gradient(v, circuit, basis_map, target))
 
 
+def step_size(config, t: int) -> float:
+    """The learning rate at step ``t`` of ``config.iterations``, counting from 1.
+
+    Adam's update is ``lr * m_hat / sqrt(v_hat)``, and that ratio is about 1 whatever the
+    gradient's magnitude: the step stays roughly ``lr`` radians even as the gradient
+    collapses near a minimum.  A run that reaches the bottom of its basin therefore keeps
+    taking lr-sized steps and walks back out of it, which is what the spikes late in a
+    training curve appear to be.  A cosine schedule shrinks the step towards the end of the
+    run.  It needs a longer budget to pay: over 1000 steps it cuts the descent short and the
+    fit gets worse, over 2000 it matches the fixed rate's fit at 1000 with far fewer spikes
+    (results/2026-12-22_training_stability).
+    """
+    if config.lr_schedule == "none":
+        return config.lr
+    if config.lr_schedule == "cosine":
+        progress = (t - 1) / max(config.iterations - 1, 1)
+        floor = config.lr * config.lr_floor
+        return floor + 0.5 * (config.lr - floor) * (1 + np.cos(np.pi * progress))
+    raise ValueError(f"unknown lr_schedule {config.lr_schedule!r}: "
+                     'expected "none" or "cosine"')
+
+
 def train(circuit, basis_map, target, config) -> tuple[np.ndarray, list[float]]:
     """Train the circuit to match the target distribution over outcomes.
 
@@ -153,6 +173,6 @@ def train(circuit, basis_map, target, config) -> tuple[np.ndarray, list[float]]:
         v = config.beta2 * v + (1 - config.beta2) * g**2
         m_hat = m / (1 - config.beta1**t)
         v_hat = v / (1 - config.beta2**t)
-        values -= config.lr * m_hat / (np.sqrt(v_hat) + config.eps)
+        values -= step_size(config, t) * m_hat / (np.sqrt(v_hat) + config.eps)
 
     return best_values, losses

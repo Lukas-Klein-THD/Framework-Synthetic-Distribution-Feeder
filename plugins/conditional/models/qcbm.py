@@ -112,6 +112,11 @@ class QCBMModel(ConditionalModel):
         p = self.outcome_probs()[targets["outcome"]]
         return np.log(np.maximum(p, 1e-300))                    # an exact 0 would give -inf
 
+    def raw_probs(self, fields) -> np.ndarray:
+        """The circuit's own probabilities, the leaked part missing; the same in every row."""
+        n_rows = len(next(iter(fields.values())))
+        return np.tile(self.outcome_probs() * (1.0 - self.leakage), (n_rows, 1))
+
     def sample(self, fields, rng: np.random.Generator) -> np.ndarray:
         n_rows = len(next(iter(fields.values())))
         probs = np.broadcast_to(self.outcome_probs(), (n_rows, self.vocabulary.n_outcomes))

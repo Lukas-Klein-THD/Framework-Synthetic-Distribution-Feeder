@@ -186,6 +186,12 @@ class QCBMConfig:
     beta1: float = 0.9
     beta2: float = 0.999
     eps: float = 1e-8
+    #: how lr changes over the run: "none" holds it, "cosine" anneals it to lr * lr_floor.
+    #: "none" is the default because it is what every recorded checkpoint was fitted with;
+    #: turning the schedule on changes the fit, so it needs a re-run to compare against.
+    lr_schedule: str = "none"
+    #: the fraction of lr a cosine schedule ends at
+    lr_floor: float = 0.01
     #: training loss: "mmd" (squared MMD, Liu & Wang 2018) or "kl" (cross-entropy in bits).
     #: The two are on different scales and are not comparable; the checkpoints under
     #: ``conditional/`` were fitted with "kl", before the switch.

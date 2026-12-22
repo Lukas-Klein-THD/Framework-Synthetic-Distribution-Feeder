@@ -327,3 +327,75 @@ def test_train_returns_the_best_angles_not_the_last():
 
     loss_fn, _ = loss_and_gradient(qc, m, target, cfg)
     assert loss_fn(values) == pytest.approx(min(history))
+
+
+# ── the learning-rate schedule ───────────────────────────────────────────────
+def test_step_size_none_holds_the_learning_rate():
+    from dataclasses import replace
+
+    from plugins.conditional.config import QCBMConfig
+    from plugins.conditional.quantum.trainer import step_size
+
+    cfg = replace(QCBMConfig(), lr=0.05, iterations=1000, lr_schedule="none")
+    assert [step_size(cfg, t) for t in (1, 500, 1000)] == [0.05, 0.05, 0.05]
+
+
+def test_step_size_cosine_runs_from_lr_down_to_the_floor():
+    from dataclasses import replace
+
+    from plugins.conditional.config import QCBMConfig
+    from plugins.conditional.quantum.trainer import step_size
+
+    cfg = replace(QCBMConfig(), lr=0.05, iterations=1000,
+                  lr_schedule="cosine", lr_floor=0.01)
+    sizes = [step_size(cfg, t) for t in range(1, 1001)]
+    assert sizes[0] == pytest.approx(0.05)                  # full size at the first step
+    assert sizes[-1] == pytest.approx(0.05 * 0.01)          # the floor at the last
+    assert all(a >= b for a, b in zip(sizes, sizes[1:]))     # and never rises on the way
+    assert sizes[499] == pytest.approx(0.05 * 0.505, rel=1e-2)   # half way, half way down
+
+
+def test_step_size_rejects_an_unknown_schedule():
+    from dataclasses import replace
+
+    from plugins.conditional.config import QCBMConfig
+    from plugins.conditional.quantum.trainer import step_size
+
+    cfg = replace(QCBMConfig(), lr_schedule="linear")
+    with pytest.raises(ValueError, match="unknown lr_schedule"):
+        step_size(cfg, 1)
+
+
+def test_cosine_decay_settles_a_run_that_otherwise_bounces():
+    """The point of the schedule: the same circuit, seed and budget, with and without it.
+
+    Adam's step is about ``lr`` radians however small the gradient gets, so a run that
+    reaches its basin keeps stepping out of it.  Annealing lr leaves the descent alone and
+    quiets the end, so the last steps sit near the run's best instead of rattling above it.
+    """
+    from dataclasses import replace
+
+    from plugins.conditional.config import QCBMConfig
+    from plugins.conditional.quantum.ansatz import build_circuit
+    from plugins.conditional.quantum.entanglement import linear
+    from plugins.conditional.quantum.trainer import train
+
+    layout = Layout([Register("outcome", 3)])
+    m = BasisMap(layout, np.arange(5))
+    qc, _ = build_circuit(3, 2, linear(layout))
+    target = np.array([0.4, 0.3, 0.15, 0.1, 0.05])
+    base = replace(QCBMConfig(), loss="mmd", iterations=120, lr=0.5, seed=3)
+
+    _, fixed = train(qc, m, target, base)
+    _, cosine = train(qc, m, target, replace(base, lr_schedule="cosine", lr_floor=0.01))
+
+    def rattle(history):             # how far the final steps sit above the run's best
+        return max(history[-10:]) / min(history)
+
+    # the premise: this circuit, lr and seed do bounce at a fixed step size
+    assert rattle(fixed) > 10
+    # the guarantee: with the step annealed, the end of the run is the bottom of it.  The
+    # ratio between the two is not asserted -- it depends on how badly the fixed run
+    # happened to blow up, which is 2x on one seed here and 600x on another.
+    assert rattle(cosine) < 1.1
+    assert cosine[-1] == pytest.approx(min(cosine), rel=1e-6)

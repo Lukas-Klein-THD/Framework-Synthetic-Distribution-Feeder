@@ -23,7 +23,7 @@ from abc import ABC, abstractmethod
 
 import numpy as np
 
-from plugins.conditional.encoding import ContextEncoder, OutcomeVocabulary
+from plugins.conditional.encoding import N_PHASES, ContextEncoder, OutcomeVocabulary
 
 
 def draw(probs: np.ndarray, rng: np.random.Generator) -> np.ndarray:
@@ -77,6 +77,22 @@ class ConditionalModel(ABC):
     @abstractmethod
     def from_state(cls, state: dict) -> "ConditionalModel":
         """Rebuild a fitted model from :meth:`state`."""
+
+    def raw_probs(self, fields) -> np.ndarray:
+        """Probability of every outcome per row [n_rows, n_outcomes], nothing renormalised.
+
+        A row sums to 1 minus the model's leakage: the probability it puts on results that
+        stand for no outcome.  For a factorised model those are the pairs never seen in
+        training; for a joint one there are none.
+        """
+        n_rows = len(next(iter(fields.values())))
+        columns = []
+        for outcome, code in enumerate(self.vocabulary.pairs):
+            targets = {"outcome": np.full(n_rows, outcome),
+                       "ampacity_class": np.full(n_rows, code // N_PHASES),
+                       "phase": np.full(n_rows, code % N_PHASES)}
+            columns.append(np.exp(self.log_prob(fields, targets)))
+        return np.stack(columns, axis=1).astype(float)
 
     def bits(self, fields, targets) -> np.ndarray:
         """Bits needed to encode each row's target given its context, [n_rows]."""
