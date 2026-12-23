@@ -1,4 +1,4 @@
-"""Tests for the metric set lTV, KL, TV and leakage (plugins/conditional/metrics.py)."""
+"""Tests for the metric set TVl, KL, TV and leakage (plugins/conditional/metrics.py)."""
 
 import numpy as np
 import pytest
@@ -28,7 +28,7 @@ def test_every_metric_is_zero_for_the_target_itself():
 def test_leakage_is_charged_even_when_the_shape_is_exact():
     scores = outcome_scores(TARGET, 0.25, TARGET)
     assert scores["tv"] == pytest.approx(0.0)               # renormalised, nothing to see
-    assert scores["ltv"] == pytest.approx(0.25)
+    assert scores["TVl"] == pytest.approx(0.25)
     assert scores["kl"] == pytest.approx(-np.log2(0.75))
 
 
@@ -43,12 +43,12 @@ def test_one_leakage_bin_equals_the_sum_over_all_measurement_results():
         pytest.approx(kl_divergence(target, everything))
 
 
-def test_leakage_and_tv_bound_ltv():
+def test_leakage_and_tv_bound_tvl():
     rng = np.random.default_rng(0)
     for _ in range(200):
         p, q, leakage = rng.dirichlet(np.ones(28)), rng.dirichlet(np.ones(28)), rng.random()
         s = outcome_scores(p, leakage, q)
-        assert leakage - 1e-12 <= s["ltv"] <= leakage + (1 - leakage) * s["tv"] + 1e-12
+        assert leakage - 1e-12 <= s["TVl"] <= leakage + (1 - leakage) * s["tv"] + 1e-12
 
 
 def test_kl_puts_the_data_first_and_is_in_bits():
@@ -112,7 +112,7 @@ def test_kl_on_a_fixed_context_is_the_likelihood_minus_one_constant(ladder):
 def test_a_fixed_context_ranks_the_uninformed_model_last(ladder):
     _, models, reference = ladder
     scores = {rung: reference.score(models[rung]) for rung in ("R1", "R2", "R5")}
-    for metric in ("ltv", "kl", "tv"):
+    for metric in ("TVl", "kl", "tv"):
         assert scores["R1"][metric] > scores["R2"][metric] > scores["R5"][metric]
 
 

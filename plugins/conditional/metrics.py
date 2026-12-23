@@ -1,12 +1,12 @@
-"""The metric set of every experiment (E1 - E3): lTV, KL, TV and leakage.
+"""The metric set of every experiment (E1 - E3): TVl, KL, TV and leakage.
 
     leakage   probability a model puts on results that stand for no outcome
-    ltv       total variation with that probability as one further bin; the main result
+    TVl       total variation with that probability as one further bin; the main result
     kl        KL(data || model) in bits, the leaked probability charged; the one that
               notices an outcome the model has all but ruled out
     tv        total variation after renormalising over the outcomes: the shape alone
 
-``ltv`` with its single bin equals the total variation over all 2**n measurement results
+``TVl`` with its single bin equals the total variation over all 2**n measurement results
 (Coyle et al. 2020; Kiss et al. 2022), because the data has nothing on any of the invalid
 ones.  It always lies between ``leakage`` and ``leakage + (1 - leakage) * tv``, so the last
 two are its breakdown rather than independent evidence.
@@ -18,7 +18,7 @@ context fixed for every model it scores.
 import numpy as np
 
 #: what a score dict holds, in the order the tables show it
-METRICS = ("ltv", "kl", "tv", "leakage")
+METRICS = ("TVl", "kl", "tv", "leakage")
 #: guards an exact 0 inside a log and nothing else, as models/base.py does: a failing
 #: circuit puts about 1e-64 on some outcomes, so a larger floor would hide exactly that
 TINY = 1e-300
@@ -53,7 +53,7 @@ def kl_divergence(target, p, leakage: float = 0.0) -> float:
 
 def outcome_scores(p, leakage: float, target) -> dict[str, float]:
     """All four metrics of one outcome distribution against ``target`` (E1)."""
-    return {"ltv": leakage_total_variation(p, leakage, target),
+    return {"TVl": leakage_total_variation(p, leakage, target),
             "kl": kl_divergence(target, p, leakage),
             "tv": total_variation(p, target),
             "leakage": float(leakage)}
@@ -122,7 +122,7 @@ class ContextReference:
         seen = share > 0
         kl = np.zeros_like(share)
         kl[seen] = share[seen] * np.log2(share[seen] / np.maximum(raw[seen], TINY))
-        return {"ltv": float(weight @ (0.5 * (np.abs(raw - share).sum(1) + leakage))),
+        return {"TVl": float(weight @ (0.5 * (np.abs(raw - share).sum(1) + leakage))),
                 "kl": float(weight @ kl.sum(1)),
                 "tv": float(weight @ (0.5 * np.abs(raw / kept[:, None] - share).sum(1))),
                 "leakage": float(weight @ leakage)}
